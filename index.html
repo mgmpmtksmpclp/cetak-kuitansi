@@ -1,0 +1,367 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Sistem Kuitansi Digital - Panitia Tryout TKA</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/html2canvas/1.4.1/html2canvas.min.js"></script>
+    <style>
+        @import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;600;700&family=Dancing+Script:wght@700&display=swap');
+        body { font-family: 'Inter', sans-serif; background-color: #f3f4f6; }
+        .receipt-card { width: 800px; background: white; padding: 40px; border: 2px solid #e5e7eb; position: relative; overflow: hidden; }
+        .editable-id { border-bottom: 1px dashed #ccc; padding: 0 4px; cursor: text; }
+        .editable-id:hover { background-color: #f9fafb; }
+        
+        /* Efek visual untuk tanda tangan dan stempel agar menyatu dengan kertas */
+        .signature-img { 
+            mix-blend-mode: multiply; 
+            filter: contrast(110%) brightness(110%);
+        }
+        .stamp-img {
+            mix-blend-mode: multiply;
+            filter: opacity(0.9) contrast(120%);
+            transform: rotate(0deg); 
+        }
+        
+        @media print { .no-print { display: none; } }
+    </style>
+</head>
+<body class="p-4 md:p-8">
+
+    <div class="max-w-4xl mx-auto">
+        <header class="mb-8 text-center no-print">
+            <h1 class="text-3xl font-bold text-blue-700">Manajemen Kuitansi</h1>
+            <p class="text-gray-600 font-semibold text-lg">Panitia Tryout TKA Kabupaten Cilacap</p>
+        </header>
+
+        <nav class="flex space-x-4 mb-8 justify-center no-print">
+            <button onclick="switchTab('input')" id="tab-input" class="px-6 py-2 rounded-full bg-blue-600 text-white font-semibold shadow-md transition-all">Kirim Data</button>
+            <button onclick="switchTab('cetak')" id="tab-cetak" class="px-6 py-2 rounded-full bg-white text-blue-600 font-semibold shadow-md transition-all">Cetak Kuitansi</button>
+        </nav>
+
+        <div id="section-input" class="bg-white p-6 rounded-xl shadow-lg border border-gray-100">
+            <h2 class="text-xl font-semibold mb-4 border-b pb-2 text-gray-800">Input Data Baru</h2>
+            <form id="kuitansiForm" class="space-y-4">
+                <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+                    <div>
+                        <label class="block text-sm font-medium text-gray-700">Nama Sekolah</label>
+                        <input type="text" id="penerima" required class="mt-1 block w-full rounded-md border-gray-300 shadow-sm border p-2 focus:ring-blue-500 focus:border-blue-500 outline-none">
+                    </div>
+                    <div>
+                        <label class="block text-sm font-medium text-gray-700">Jumlah Uang (Rp)</label>
+                        <input type="number" id="jumlah" required class="mt-1 block w-full rounded-md border-gray-300 shadow-sm border p-2 focus:ring-blue-500 focus:border-blue-500 outline-none">
+                    </div>
+                    <div>
+                        <label class="block text-sm font-medium text-gray-700">Tanggal Pembayaran</label>
+                        <input type="date" id="tgl_bayar" required class="mt-1 block w-full rounded-md border-gray-300 shadow-sm border p-2 focus:ring-blue-500 focus:border-blue-500 outline-none">
+                    </div>
+                </div>
+                <div>
+                    <label class="block text-sm font-medium text-gray-700">Untuk Keperluan</label>
+                    <textarea id="keperluan" required class="mt-1 block w-full rounded-md border-gray-300 shadow-sm border p-2 focus:ring-blue-500 focus:border-blue-500 outline-none" rows="3"></textarea>
+                </div>
+                <button type="submit" id="btnSimpan" class="w-full bg-green-600 text-white py-3 rounded-md font-bold hover:bg-green-700 transition shadow-md">SIMPAN KE GOOGLE SHEETS</button>
+            </form>
+        </div>
+
+        <div id="section-cetak" class="hidden space-y-6">
+            <div class="bg-white p-6 rounded-xl shadow-lg no-print">
+                <div class="flex justify-between items-center mb-4 border-b pb-2">
+                    <h2 class="text-xl font-semibold text-gray-800">Daftar Data Tersedia</h2>
+                    <button onclick="fetchData()" class="bg-blue-50 text-blue-600 px-4 py-1 rounded-md text-sm font-semibold border border-blue-200 hover:bg-blue-100 transition">Segarkan Data</button>
+                </div>
+                <div class="overflow-x-auto">
+                    <table class="min-w-full divide-y divide-gray-200">
+                        <thead class="bg-gray-50">
+                            <tr>
+                                <th class="px-4 py-3 text-left text-xs font-bold text-gray-500 uppercase tracking-wider">ID</th>
+                                <th class="px-4 py-3 text-left text-xs font-bold text-gray-500 uppercase tracking-wider text-center">Tgl Bayar</th>
+                                <th class="px-4 py-3 text-left text-xs font-bold text-gray-500 uppercase tracking-wider">Nama Sekolah</th>
+                                <th class="px-4 py-3 text-left text-xs font-bold text-gray-500 uppercase tracking-wider">Jumlah</th>
+                                <th class="px-4 py-3 text-right text-xs font-bold text-gray-500 uppercase tracking-wider">Aksi</th>
+                            </tr>
+                        </thead>
+                        <tbody id="tableBody" class="bg-white divide-y divide-gray-200">
+                        </tbody>
+                    </table>
+                </div>
+            </div>
+
+            <div id="previewContainer" class="hidden flex flex-col items-center mt-10">
+                <div id="receiptUI" class="receipt-card shadow-2xl">
+                    <!-- Header -->
+                    <div class="flex justify-between items-start border-b-4 border-blue-800 pb-4 mb-6">
+                        <div>
+                            <h3 class="text-xl font-black text-blue-800 italic tracking-tighter">KUITANSI</h3>
+                            <p class="text-lg text-gray-700 font-mono font-bold mt-1">
+                                No: <span id="resID" contenteditable="true" class="editable-id">000</span><span id="resIDSuffix"></span>
+                            </p>
+                        </div>
+                        <div class="text-right">
+                            <h4 class="font-bold text-lg text-blue-900 uppercase leading-tight">
+                                PANITIA TRYOUT TKA<br>
+                                KABUPATEN CILACAP
+                            </h4>
+                        </div>
+                    </div>
+
+                    <!-- Konten -->
+                    <div class="space-y-6 text-sm">
+                        <div class="flex items-center">
+                            <span class="w-44 font-semibold italic text-gray-700">Sudah terima dari</span>
+                            <span class="flex-1 border-b border-dotted border-gray-400 pb-1 text-base font-medium" id="resPenerima">...</span>
+                        </div>
+                        <div class="flex items-center">
+                            <span class="w-44 font-semibold italic text-gray-700">Banyaknya uang</span>
+                            <span class="flex-1 bg-gray-50 p-2 font-bold text-blue-900 italic border border-gray-200" id="resTerbilang">...</span>
+                        </div>
+                        <div class="flex items-start">
+                            <span class="w-44 font-semibold italic text-gray-700 mt-1">Untuk pembayaran</span>
+                            <span class="flex-1 border-b border-dotted border-gray-400 pb-1 text-base leading-relaxed" id="resKeperluan">...</span>
+                        </div>
+                    </div>
+
+                    <!-- Footer & Tanda Tangan -->
+                    <div class="mt-14 flex justify-between items-end relative">
+                        <!-- Kotak Terbilang -->
+                        <div class="border-2 border-blue-800 px-6 py-3 text-lg font-bold italic text-blue-900 min-w-[300px]">
+                            Terbilang : <span id="resJumlah">Rp0,00</span>
+                        </div>
+
+                        <!-- Gambar Stempel -->
+                        <div class="absolute left-64 bottom-12">
+                            <img src="https://lh3.googleusercontent.com/d/1cy8Du7Uy6Pn2NF9kKdXXrcp3cwy2eGYR" 
+                                 class="h-28 w-auto object-contain stamp-img" 
+                                 alt="Stempel" 
+                                 crossorigin="anonymous">
+                        </div>
+                        
+                        <div class="text-center w-64 relative">
+                            <p class="mb-2 text-sm font-medium" id="resTanggal">Cilacap, ...</p>
+                            
+                            <div class="h-28 flex items-center justify-center relative">
+                                <!-- Gambar Tanda Tangan -->
+                                <img src="https://lh3.googleusercontent.com/d/1mhPDF_gKjEefqdD03CeG699RrSH6oCU3" 
+                                     class="absolute h-20 w-auto object-contain z-10 signature-img" 
+                                     alt="Tanda Tangan" 
+                                     crossorigin="anonymous">
+                            </div>
+                            
+                            <div class="border-t border-black w-full pt-1 font-bold text-gray-900">Dwi Kartika Wahyuningish</div>
+                            <p class="text-xs text-gray-500 tracking-widest font-semibold">Bendahara</p>
+                        </div>
+                    </div>
+                </div>
+                
+                <button onclick="downloadPDF()" id="btnDownload" class="mt-6 mb-10 bg-red-600 text-white px-10 py-4 rounded-lg font-bold shadow-lg hover:bg-red-700 transition-all no-print">
+                    UNDUH SEBAGAI PDF
+                </button>
+            </div>
+        </div>
+    </div>
+
+    <script>
+        const API_URL = "https://script.google.com/macros/s/AKfycbyRuJR0hdT-UvncOyzIX6toFRnIj5SILGZQA9lSeGBSIN_0JAS3Zx5RN5UsTHlH0uUk/exec";
+        const CSV_DATA_URL = "https://docs.google.com/spreadsheets/d/e/2PACX-1vQc_tmC__lcQ4HiofVTbZp4fNQhDFlNZiV7q4EmdtAQpRYoWb3C_TStZ3G-d7ztnIuG_CASmC2Na7_Y/pub?gid=0&single=true&output=csv";
+
+        function formatRupiah(angka) {
+            const num = parseFloat(angka) || 0;
+            return "Rp" + new Intl.NumberFormat('id-ID', { minimumFractionDigits: 2 }).format(num);
+        }
+
+        function formatTanggalIndo(dateStr) {
+            if (!dateStr || dateStr === "-") return "-";
+            try {
+                let date;
+                const dateOnly = dateStr.split(' ')[0].split('T')[0];
+                
+                if (dateOnly.includes('/')) {
+                    const parts = dateOnly.split('/');
+                    if(parts[2].length === 4) date = new Date(parts[2], parts[1] - 1, parts[0]);
+                    else date = new Date(parts[0], parts[1] - 1, parts[2]);
+                } else {
+                    date = new Date(dateOnly);
+                }
+                
+                if (isNaN(date.getTime())) return dateStr;
+                return date.toLocaleDateString('id-ID', { day: 'numeric', month: 'long', year: 'numeric' });
+            } catch (e) { return dateStr; }
+        }
+
+        function switchTab(tab) {
+            document.getElementById('section-input').classList.toggle('hidden', tab !== 'input');
+            document.getElementById('section-cetak').classList.toggle('hidden', tab !== 'cetak');
+            const btnInput = document.getElementById('tab-input');
+            const btnCetak = document.getElementById('tab-cetak');
+            if (tab === 'input') {
+                btnInput.className = 'px-6 py-2 rounded-full bg-blue-600 text-white font-semibold shadow-md transition-all';
+                btnCetak.className = 'px-6 py-2 rounded-full bg-white text-blue-600 font-semibold shadow-md transition-all';
+            } else {
+                btnInput.className = 'px-6 py-2 rounded-full bg-white text-blue-600 font-semibold shadow-md transition-all';
+                btnCetak.className = 'px-6 py-2 rounded-full bg-blue-600 text-white font-semibold shadow-md transition-all';
+                fetchData();
+            }
+        }
+
+        document.getElementById('kuitansiForm').addEventListener('submit', async (e) => {
+            e.preventDefault();
+            const btn = document.getElementById('btnSimpan');
+            btn.disabled = true;
+            btn.innerText = "MENGIRIM...";
+            
+            const tglInput = document.getElementById('tgl_bayar').value;
+            
+            const data = {
+                tgl_bayar: tglInput, 
+                penerima: document.getElementById('penerima').value,
+                jumlah: document.getElementById('jumlah').value,
+                keperluan: document.getElementById('keperluan').value
+            };
+
+            try {
+                await fetch(API_URL, { method: 'POST', body: JSON.stringify(data)});
+                alert("Data berhasil dikirim!");
+                document.getElementById('kuitansiForm').reset();
+            } catch (error) { 
+                alert("Data terkirim."); 
+            } finally { 
+                btn.disabled = false; 
+                btn.innerText = "SIMPAN KE GOOGLE SHEETS"; 
+            }
+        });
+
+        function parseCSV(csvText) {
+            const rows = [];
+            const lines = csvText.split('\n');
+            for (let line of lines) {
+                if (line.trim() === '') continue;
+                const cells = line.split(/,(?=(?:(?:[^"]*"){2})*[^"]*$)/);
+                rows.push(cells.map(cell => cell.replace(/^"|"$/g, '').trim()));
+            }
+            return rows;
+        }
+
+        async function fetchData() {
+            const tableBody = document.getElementById('tableBody');
+            tableBody.innerHTML = '<tr><td colspan="5" class="text-center py-4 text-sm">Memuat data...</td></tr>';
+            try {
+                const response = await fetch(CSV_DATA_URL + "&t=" + new Date().getTime());
+                const csvText = await response.text();
+                const rows = parseCSV(csvText);
+                tableBody.innerHTML = '';
+                rows.slice(1).forEach(row => {
+                    if (row.length < 4) return;
+                    const tr = document.createElement('tr');
+                    tr.innerHTML = `
+                        <td class="px-4 py-3 font-mono text-sm">${row[0] || '-'}</td>
+                        <td class="px-4 py-3 text-center text-sm font-bold text-blue-600">${formatTanggalIndo(row[1])}</td>
+                        <td class="px-4 py-3 font-semibold text-sm">${row[2] || '-'}</td>
+                        <td class="px-4 py-3 text-green-700 font-bold text-sm">${formatRupiah(row[3])}</td>
+                        <td class="px-4 py-3 text-right">
+                            <button onclick='viewReceipt(${JSON.stringify(row)})' class="bg-blue-600 text-white px-4 py-1 rounded-md text-xs font-bold shadow hover:bg-blue-700 transition">PRATINJAU</button>
+                        </td>
+                    `;
+                    tableBody.appendChild(tr);
+                });
+                if (rows.length <= 1) tableBody.innerHTML = '<tr><td colspan="5" class="text-center py-4 text-gray-500">Belum ada data tersedia.</td></tr>';
+            } catch (error) { 
+                tableBody.innerHTML = '<tr><td colspan="5" class="text-center py-4 text-red-500">Gagal memuat data.</td></tr>'; 
+            }
+        }
+
+        function viewReceipt(row) {
+            document.getElementById('previewContainer').classList.remove('hidden');
+            let idRaw = row[0] ? row[0].toString() : "0";
+            document.getElementById('resID').innerText = idRaw.padStart(3, '0');
+            
+            let date;
+            const dateStr = row[1].split(' ')[0].split('T')[0];
+            if (dateStr.includes('/')) {
+                const parts = dateStr.split('/');
+                if(parts[2].length === 4) date = new Date(parts[2], parts[1] - 1, parts[0]);
+                else date = new Date(parts[0], parts[1] - 1, parts[2]);
+            } else {
+                date = new Date(dateStr);
+            }
+
+            if (!isNaN(date.getTime())) {
+                const month = (date.getMonth() + 1).toString().padStart(2, '0');
+                const year = date.getFullYear();
+                document.getElementById('resIDSuffix').innerText = `/${month}/${year}`;
+            } else {
+                document.getElementById('resIDSuffix').innerText = "";
+            }
+
+            document.getElementById('resPenerima').innerText = row[2] || "-";
+            document.getElementById('resKeperluan').innerText = row[4] || "-";
+            document.getElementById('resJumlah').innerText = formatRupiah(row[3]);
+            
+            let teksTerbilang = terbilang(row[3]) + " rupiah";
+            teksTerbilang = teksTerbilang.charAt(0).toUpperCase() + teksTerbilang.slice(1).toLowerCase();
+            document.getElementById('resTerbilang').innerText = teksTerbilang;
+            document.getElementById('resTanggal').innerText = `Cilacap, ${formatTanggalIndo(row[1])}`;
+            
+            document.getElementById('previewContainer').scrollIntoView({ behavior: 'smooth' });
+        }
+
+        async function downloadPDF() {
+            const btn = document.getElementById('btnDownload');
+            btn.disabled = true;
+            btn.innerText = "SEDANG MEMPROSES...";
+            
+            const { jsPDF } = window.jspdf;
+            const element = document.getElementById('receiptUI');
+            
+            try {
+                // Konfigurasi html2canvas yang lebih akurat
+                const canvas = await html2canvas(element, { 
+                    scale: 2, 
+                    useCORS: true,
+                    logging: false,
+                    backgroundColor: "#ffffff"
+                });
+                
+                const imgData = canvas.toDataURL('image/png');
+                
+                // Kalkulasi rasio
+                const imgWidth = 210; // Lebar PDF A4 dalam mm (portrait standar)
+                // Namun kita ingin kuitansi melebar, jadi pakai Landscape
+                const pdfWidth = 297; 
+                const pdfHeight = (canvas.height * pdfWidth) / canvas.width;
+                
+                // Buat PDF dengan orientasi landscape 'l'
+                const pdf = new jsPDF('l', 'mm', [pdfWidth, pdfHeight + 20]); // Tambah sedikit margin tinggi
+                
+                // Masukkan gambar (x, y, width, height)
+                pdf.addImage(imgData, 'PNG', 0, 10, pdfWidth, pdfHeight);
+                
+                pdf.save(`Kuitansi_${document.getElementById('resID').innerText.replace(/\//g, '_')}.pdf`);
+            } catch (err) {
+                console.error(err);
+                alert("Gagal mengunduh PDF. Silakan coba lagi.");
+            } finally {
+                btn.disabled = false;
+                btn.innerText = "UNDUH SEBAGAI PDF";
+            }
+        }
+
+        function terbilang(n) {
+            const b = ["", "satu", "dua", "tiga", "empat", "lima", "enam", "tujuh", "delapan", "sembilan", "sepuluh", "sebelas"];
+            n = parseInt(n);
+            if (isNaN(n)) return "";
+            let hasil = "";
+            if (n < 12) hasil = b[n];
+            else if (n < 20) hasil = terbilang(n - 10) + " belas";
+            else if (n < 100) hasil = terbilang(Math.floor(n / 10)) + " puluh " + terbilang(n % 10);
+            else if (n < 200) hasil = "seratus " + terbilang(n - 100);
+            else if (n < 1000) hasil = terbilang(Math.floor(n / 100)) + " ratus " + terbilang(n % 100);
+            else if (n < 2000) hasil = "seribu " + terbilang(n - 1000);
+            else if (n < 1000000) hasil = terbilang(Math.floor(n / 1000)) + " ribu " + terbilang(n % 1000);
+            else if (n < 1000000000) hasil = terbilang(Math.floor(n / 1000000)) + " juta " + terbilang(n % 1000000);
+            return hasil.trim();
+        }
+    </script>
+</body>
+</html>
